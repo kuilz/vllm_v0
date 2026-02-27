@@ -3,6 +3,7 @@
 
 import os
 import time
+import torch
 from collections import defaultdict
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
 
@@ -135,6 +136,13 @@ try:
             output = self.worker.model_runner.execute_model(
                 scheduler_output, intermediate_tensors)
             if isinstance(output, IntermediateTensors):
+                # **********************instrument*****************************
+                torch.cuda.synchronize()
+                server_id = os.environ.get('PP_SERVER_ID', '0')
+                f = open(f'/server_{server_id}.log', 'a')
+                print(f'{0} trans starts at {time.time()}', file = f)
+                f.close()
+                # **********************instrument*****************************
                 output = scheduler_output, output
             return output
 

@@ -1011,6 +1011,13 @@ class LLMEngine:
 
         finished_before: List[int] = []
         finished_now: List[int] = []
+        
+        # ************************************
+        import os
+        server_id = os.environ.get('PP_SERVER_ID', '0')
+        f = open(f'/server_{server_id}.log', 'a')
+        cur_time = time.time()
+        # ************************************
         for i in indices:
             if i in skip:
                 continue
@@ -1065,7 +1072,15 @@ class LLMEngine:
                         seq_group, output, is_async)
 
             if seq_group.is_finished():
+                print(f'request {seq_group.request_id} finished at {cur_time}', file = f)
+                print(f'request {seq_group.request_id} total token num is {len(seq_group.seqs[0].data._output_token_ids)}', file = f)
                 finished_now.append(i)
+
+        # ************************************
+        num_finished = len(finished_now)
+        if num_finished > 0:
+            print(f'{num_finished} requests finished at {cur_time}', file = f)
+        f.close()
 
         # Generate outputs for the requests that finished this iteration
         for i in finished_now:

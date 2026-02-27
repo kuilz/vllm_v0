@@ -31,7 +31,7 @@ from vllm.outputs import PoolingRequestOutput, RequestOutput
 from vllm.pooling_params import PoolingParams
 from vllm.prompt_adapter.request import PromptAdapterRequest
 from vllm.sampling_params import SamplingParams
-from vllm.sequence import ExecuteModelRequest
+from vllm.sequence import ExecuteModelRequest, SequenceStage
 from vllm.transformers_utils.tokenizer import AnyTokenizer
 from vllm.usage.usage_lib import UsageContext
 from vllm.utils import Device, weak_bind
@@ -347,6 +347,23 @@ class _AsyncLLMEngine(LLMEngine):
                 # to each of the non-last PP stages for in-place prepare_input.
                 last_sampled_token_ids=last_sampled_token_ids)
 
+            record_seq_groups = []
+            for sg in scheduler_outputs.scheduled_seq_groups:
+                record_seq_groups.append(sg)
+
+            # ************************************
+            import os
+	        server_id = os.environ.get('PP_SERVER_ID', '0')
+            f = open(f'/server_{server_id}.log', 'a')
+            cur = time.time()
+            for scheduled_seq_group in record_seq_groups:
+                request_id = scheduled_seq_group.seq_group.request_id
+                req_stage = scheduled_seq_group.seq_group.seqs[0].data._stage
+                print(f'request {request_id} is scheduled to run at {cur}', file = f)
+
+            f.close()
+            # ************************************
+            
             if allow_async_output_proc:
                 execute_model_req.async_callback = self.async_callbacks[
                     virtual_engine]
@@ -354,7 +371,22 @@ class _AsyncLLMEngine(LLMEngine):
             # Execute the model.
             outputs = await self.model_executor.execute_model_async(
                 execute_model_req)
+            
+            # ************************************
+            import os
+	        server_id = os.environ.get('PP_SERVER_ID', '0')
+            f = open(f'/server_{server_id}.log', 'a')
+            cur = time.time()
+            for scheduled_seq_group in record_seq_groups:
+                request_id = scheduled_seq_group.seq_group.request_id
+                req_stage = scheduled_seq_group.seq_group.seqs[0].data._stage
+                print(f'request {request_id} finished an iteration at {cur}', file = f)
+                if req_stage == SequenceStage.PREFILL:
+                    print(f'request {request_id} got its first token at {cur}', file = f)
 
+            f.close()
+            # ************************************
+            
             # we need to do this here so that last step's sampled_token_ids can
             # be passed to the next iteration for PP.
             if self.scheduler_config.is_multi_step:
@@ -740,6 +772,14 @@ class AsyncLLMEngine(EngineClient):
             self._request_tracker.get_new_and_aborted_requests())
 
         for new_request in new_requests:
+            # ************************************
+            import os
+	        server_id = os.environ.get('PP_SERVER_ID', '0')
+            f = open(f'/server_{server_id}.log', 'a')
+            cur_req_id = new_request['request_id']
+            print(f'request {cur_req_id} is added at {time.time()}', file = f)
+            f.close()
+            # ************************************
             # Add the request into the vLLM engine's waiting queue.
             try:
                 await self.engine.add_request_async(**new_request)

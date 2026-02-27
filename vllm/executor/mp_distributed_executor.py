@@ -6,6 +6,7 @@ import os
 from typing import Any, Callable, List, Optional, Union
 
 import cloudpickle
+import time
 
 from vllm.executor.executor_base import DistributedExecutorBase
 from vllm.executor.multiproc_worker_utils import (
@@ -233,6 +234,19 @@ class MultiprocessingDistributedExecutor(DistributedExecutorBase):
                                         "execute_model", execute_model_req)))
         results = await asyncio.gather(*tasks)
 
+        # ************************************
+        if execute_model_req is not None:
+            import os
+	        server_id = os.environ.get('PP_SERVER_ID', '0')
+            f = open(f'/server_{server_id}.log', 'a')
+            virtual_engine = execute_model_req.virtual_engine
+            cur = time.time()
+            for seq_group_metadata in execute_model_req.seq_group_metadata_list:
+                cur_request_id = seq_group_metadata.request_id
+                print(f'request {cur_request_id} returns to head server at {cur}', file = f)
+            print(f'{virtual_engine} back to head at {time.time()}', file = f)
+            f.close()
+            
         # Only the last PP stage has the final results.
         return results[-1]
 

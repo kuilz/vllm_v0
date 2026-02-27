@@ -389,6 +389,22 @@ class LocalOrDistributedWorkerBase(WorkerBase):
     ) -> Optional[List[SamplerOutput]]:
         """Executes at least one model step on the given sequences, unless no
         sequences are provided."""
+        if execute_model_req is not None:
+	        server_id = os.environ.get('PP_SERVER_ID', '0')
+            file_name = f'/server_{server_id}.log'
+            virtual_engine = execute_model_req.virtual_engine
+
+            f = open(file_name, 'a')
+            batch = execute_model_req.virtual_engine
+            batch_size = len(execute_model_req.seq_group_metadata_list)
+
+            is_prefill = execute_model_req.seq_group_metadata_list[0].is_prompt
+
+            cur_stage = ''
+            if is_prefill:
+                cur_stage = 'prefill'
+            else:
+                cur_stage = 'decode'
         start_time = time.perf_counter()
 
         inputs = self.prepare_input(execute_model_req)
@@ -412,11 +428,25 @@ class LocalOrDistributedWorkerBase(WorkerBase):
             intermediate_tensors = IntermediateTensors(
                 get_pp_group().recv_tensor_dict(
                     all_gather_group=get_tp_group()))
+            if execute_model_req is not None:
+                cur = time.time()
+                for seq_group_metadata in execute_model_req.seq_group_metadata_list:
+                    cur_request_id = seq_group_metadata.request_id
+                    print(f'request {cur_request_id} arrives at worker at {cur}', file = f)
+
+                print(f'{virtual_engine} recv at {time.time()}', file = f)
             if (self.observability_config is not None
                     and self.observability_config.collect_model_execute_time):
                 orig_model_execute_time = intermediate_tensors.tensors.get(
                     "model_execute_time", torch.tensor(0)).item()
 
+        if execute_model_req is not None:
+            print(f'{batch} {batch_size} compute starts ({cur_stage}) at {time.time()}', file = f)
+            cur = time.time()
+            for seq_group_metadata in execute_model_req.seq_group_metadata_list:
+                cur_request_id = seq_group_metadata.request_id
+                print(f'request {cur_request_id} starts to compute ({cur_stage}) on worker at {cur}', file = f)
+                
         output = self.model_runner.execute_model(
             model_input=model_input,
             kv_caches=self.kv_cache[worker_input.virtual_engine]
@@ -434,8 +464,19 @@ class LocalOrDistributedWorkerBase(WorkerBase):
                     and self.observability_config.collect_model_execute_time):
                 output.tensors["model_execute_time"] = torch.tensor(
                     model_execute_time + orig_model_execute_time)
+            if execute_model_req is not None:
+                torch.cuda.synchronize()
+                cur = time.time()
+                for seq_group_metadata in execute_model_req.seq_group_metadata_list:
+                    cur_request_id = seq_group_metadata.request_id
+                    print(f'request {cur_request_id} finishes computing ({cur_stage}) on worker at {cur}', file = f)
+                print(f'{batch} {batch_size} compute ends ({cur_stage}) at {time.time()}', file = f)
+                print(f'{virtual_engine} trans starts at {time.time()}', file = f)
             get_pp_group().send_tensor_dict(output.tensors,
                                             all_gather_group=get_tp_group())
+            if execute_model_req is not None:
+                print(f'{virtual_engine} trans ends at {time.time()}', file = f)
+                f.close()
             return [None]
         if (self.observability_config is not None
                 and self.observability_config.collect_model_execute_time
@@ -443,7 +484,15 @@ class LocalOrDistributedWorkerBase(WorkerBase):
             for o in output:
                 o.model_execute_time = (orig_model_execute_time +
                                         model_execute_time)
+        if execute_model_req is not None:
+            torch.cuda.synchronize()
+            cur = time.time()
+            for seq_group_metadata in execute_model_req.seq_group_metadata_list:
+                cur_request_id = seq_group_metadata.request_id
+                print(f'request {cur_request_id} finishes computing ({cur_stage}) on worker at {cur}', file = f)
+            print(f'{batch} {batch_size} compute ends ({cur_stage}) at {time.time()}', file = f)
 
+            f.close()
         # output is List[SamplerOutput]
         return output
 
